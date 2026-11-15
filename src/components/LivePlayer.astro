@@ -308,7 +308,9 @@ const event = name ? LIVE_EVENTS[name] : undefined;
             const res = await fetch(`/api/live/${pinned ?? "current"}`, { cache: "no-store" });
             if (!res.ok) throw new Error(`status ${res.status}`);
             const status = await res.json();
-            const next = (pinned ?? status.event ?? null) as EventName | null;
+            // Early (/live only): show just the date, not the event's details.
+            const early = status.state === "early";
+            const next = (early ? null : (pinned ?? status.event ?? null)) as EventName | null;
             if (next !== eventName) applyEvent(next);
             // The day moved on to the other event: its video replaces this one.
             if (shownId && shownId !== status.videoId) hidePlayer();
@@ -326,8 +328,9 @@ const event = name ? LIVE_EVENTS[name] : undefined;
                 schedule(60_000);
             } else {
                 stopCountdown();
-                showMessage(liveCopy(status, eventName ?? "wedding"));
+                showMessage(liveCopy(status, early ? status.event : (eventName ?? "wedding")));
                 if (status.state === "waiting") schedule(15_000);
+                else if (early || status.state === "unavailable") schedule(60_000); // opens by itself when the day starts
                 // "closed": nothing more to wait for.
             }
         } catch {

@@ -19,6 +19,19 @@ test("waiting copy uses the reception's name on its page", () => {
   assert.match(liveCopy({ state: "waiting" }, "reception").text, /The reception stream has not started/);
 });
 
+test("early (/live before the event's day): names the event and its date in IST", () => {
+  const got = liveCopy({ state: "early", event: "wedding", opensOn: "2026-11-21T18:30:00.000Z" }, "wedding");
+  assert.equal(got.headline, "The wedding live stream opens on Sunday, 22 November");
+  assert.match(got.text, /come back then/);
+});
+
+test("unavailable (/live with both flags off): not 'ended', no date", () => {
+  assert.deepEqual(liveCopy({ state: "unavailable" }, "wedding"), {
+    headline: "The live stream isn't available yet",
+    text: "Please check back closer to the day.",
+  });
+});
+
 test("closed (the /live page after the last stream): thanks the guest, points to a shared recording link", () => {
   assert.deepEqual(liveCopy({ state: "closed" }, "wedding"), {
     headline: "The live stream has ended",

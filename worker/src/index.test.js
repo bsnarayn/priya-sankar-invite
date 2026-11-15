@@ -317,8 +317,12 @@ const rows = [
   ["/live, wedding not started", "current", at(W_OPEN), () => ytItem("upcoming"), { state: "waiting", event: "wedding" }, null],
   ["/live, wedding streaming", "current", W_INSIDE, () => ytItem("live"), { state: "live", event: "wedding", videoId: W_ID }, W_ID],
   ["/live, wedding replay until its live-close time", "current", at(W_CLOSE) - 1, () => ytItem("none"), { state: "replay", event: "wedding", videoId: W_ID }, W_ID],
-  ["/live, exactly at the wedding's live-close: counts down to the reception", "current", at(W_CLOSE), null, { state: "before", event: "reception", opensAt: R_OPEN }, null],
-  ["/live, between the events", "current", at("2026-11-25T12:00:00+05:30"), null, { state: "before", event: "reception", opensAt: R_OPEN }, null],
+  ["/live, days before the wedding: only the date", "current", at("2026-11-15T20:00:00+05:30"), null, { state: "early", event: "wedding", opensOn: "2026-11-21T18:30:00.000Z" }, null],
+  ["/live, one ms before the wedding's day starts (IST midnight)", "current", at("2026-11-22T00:00:00+05:30") - 1, null, { state: "early", event: "wedding" }, null],
+  ["/live, exactly at the start of the wedding day: countdown", "current", at("2026-11-22T00:00:00+05:30"), null, { state: "before", event: "wedding", opensAt: W_OPEN }, null],
+  ["/live, exactly at the wedding's live-close: only the reception's date", "current", at(W_CLOSE), null, { state: "early", event: "reception", opensOn: "2026-11-27T18:30:00.000Z" }, null],
+  ["/live, between the events", "current", at("2026-11-25T12:00:00+05:30"), null, { state: "early", event: "reception" }, null],
+  ["/live, the reception's day has started: countdown", "current", at("2026-11-28T00:00:00+05:30"), null, { state: "before", event: "reception", opensAt: R_OPEN }, null],
   ["/live, reception streaming", "current", at("2026-11-28T18:00:00+05:30"), () => ytItem("live"), { state: "live", event: "reception", videoId: R_ID }, R_ID],
   ["/live, one ms before the reception's live-close", "current", at(R_CLOSE) - 1, () => ytItem("none"), { state: "replay", event: "reception", videoId: R_ID }, R_ID],
   ["/live, exactly at the reception's live-close", "current", at(R_CLOSE), null, { state: "closed" }, null],
@@ -347,7 +351,7 @@ test("/live: wedding flag off -> the wedding is skipped and its id never appears
   const res = await liveCall("current", { env, now: W_INSIDE });
   const text = await res.text();
   const got = JSON.parse(text);
-  assert.deepEqual({ state: got.state, event: got.event, opensAt: got.opensAt }, { state: "before", event: "reception", opensAt: R_OPEN });
+  assert.deepEqual({ state: got.state, event: got.event }, { state: "early", event: "reception" });
   assert.equal(text.includes(W_ID), false);
   assert.equal(ytCalls().length, 0);
 });
@@ -358,11 +362,11 @@ test("/live: reception flag off -> closed once the wedding's live has closed", a
   assert.equal((await res.json()).state, "closed");
 });
 
-test("/live: both flags off -> closed, nothing asked of YouTube", async () => {
+test("/live: both flags off -> unavailable (not closed), nothing asked of YouTube", async () => {
   const env = { ...LIVE_ENV, LIVE_WEDDING_ENABLED: "0", LIVE_RECEPTION_ENABLED: "0" };
   const res = await liveCall("current", { env });
   const text = await res.text();
-  assert.equal(JSON.parse(text).state, "closed");
+  assert.equal(JSON.parse(text).state, "unavailable");
   assert.equal(text.includes(W_ID) || text.includes(R_ID), false);
   assert.equal(ytCalls().length, 0);
 });

@@ -23,6 +23,23 @@ export function liveCopy(status, name) {
                 headline: "Waiting for the stream to begin",
                 text: `The ${name} stream has not started yet. This page will switch to the video on its own the moment it begins.`,
             };
+        case "early": {
+            const date = new Date(status.opensOn).toLocaleDateString("en-IN", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+                timeZone: "Asia/Kolkata",
+            });
+            return {
+                headline: `The ${name} live stream opens on ${date}`,
+                text: "Please come back then. This page will show the stream on the day.",
+            };
+        }
+        case "unavailable":
+            return {
+                headline: "The live stream isn't available yet",
+                text: "Please check back closer to the day.",
+            };
         case "closed":
             return {
                 headline: "The live stream has ended",

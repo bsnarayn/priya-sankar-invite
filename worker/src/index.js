@@ -127,6 +127,14 @@ const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 const validTime = (v) => typeof v === "string" && HAS_OFFSET.test(v) && Number.isFinite(Date.parse(v));
 
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+const DAY_MS = 86400 * 1000;
+
+/** Epoch ms of 00:00 IST on the (IST) day that contains the given instant. */
+function istDayStart(ms) {
+  return Math.floor((ms + IST_OFFSET_MS) / DAY_MS) * DAY_MS - IST_OFFSET_MS;
+}
+
 /** A flag is on only for "1" or "true" (any case); anything else, or unset, is off. */
 function isOn(value) {
   return ["1", "true"].includes(String(value ?? "").trim().toLowerCase());
@@ -350,6 +358,10 @@ export default {
       let cfg = null;
       if (isCurrent) {
         event = null;
+        // Both flags off: nothing is on offer, which is not the same as over.
+        if (!LIVE_ORDER.some((c) => isOn(env[`LIVE_${LIVE_PAGES[c]}_ENABLED`]))) {
+          return json({ state: "unavailable" }, 200, noStore);
+        }
         for (const candidate of LIVE_ORDER) {
           if (!isOn(env[`LIVE_${LIVE_PAGES[candidate]}_ENABLED`])) continue;
           const c = parseLiveConfig(env, candidate, { needClose: true });
@@ -363,6 +375,13 @@ export default {
       } else {
         cfg = parseLiveConfig(env, name);
         if (!cfg) return notConfigured();
+      }
+
+      // /live stays quiet until the day of the event it would show: before
+      // 00:00 IST on the day of the opening time, it reveals only the date.
+      if (isCurrent) {
+        const dayStart = istDayStart(Date.parse(cfg.openAt));
+        if (now < dayStart) return json({ state: "early", event, opensOn: new Date(dayStart).toISOString() }, 200, noStore);
       }
 
       const info = isCurrent ? { event, opensAt: cfg.openAt, closesAt: cfg.closeAt } : { opensAt: cfg.openAt };
