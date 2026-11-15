@@ -409,6 +409,11 @@ const event = name ? LIVE_EVENTS[name] : undefined;
         color: var(--color-text-body);
     }
 
+    /* display:grid above would otherwise override the hidden attribute. */
+    .live-details[hidden] {
+        display: none;
+    }
+
     .live-details div {
         display: flex;
         gap: 8px;
