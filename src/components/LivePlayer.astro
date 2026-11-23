@@ -360,16 +360,53 @@ const event = name ? LIVE_EVENTS[name] : undefined;
     });
 
     const frame = stage;
-    const canFullscreen = !!(document.fullscreenEnabled || (document as any).webkitFullscreenEnabled);
-    fullBtn.hidden = !canFullscreen;
+    // iPhone Safari has no element fullscreen (only a <video>, which here is
+    // inside YouTube's iframe), so there we fill the screen with CSS instead.
+    // The stage moves to <body> while open so no transformed ancestor can break
+    // position: fixed, and goes back to a placeholder's spot on exit.
+    const doc = document as any;
+    const isIPhone = /iPhone|iPod/.test(navigator.userAgent);
+    let pseudo = false;
+    let placeholder: Comment | null = null;
+
+    function enterPseudo() {
+        if (pseudo) return;
+        pseudo = true;
+        placeholder = document.createComment("live-stage");
+        frame.replaceWith(placeholder);
+        document.body.appendChild(frame);
+        frame.classList.add("is-pseudo-fs");
+        document.documentElement.classList.add("live-pseudo-fs");
+    }
+
+    function exitPseudo() {
+        if (!pseudo) return;
+        pseudo = false;
+        frame.classList.remove("is-pseudo-fs");
+        document.documentElement.classList.remove("live-pseudo-fs");
+        placeholder?.replaceWith(frame);
+        placeholder = null;
+    }
+
+    fullBtn.hidden = false;
     fullBtn.addEventListener("click", () => {
-        const doc = document as any;
+        if (pseudo) return exitPseudo();
         if (document.fullscreenElement || doc.webkitFullscreenElement) {
             (document.exitFullscreen ?? doc.webkitExitFullscreen)?.call(document);
-        } else {
-            const el = frame as any;
-            (el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el);
+            return;
         }
+        const el = frame as any;
+        const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
+        if (isIPhone || !request) return enterPseudo();
+        try {
+            const result = request.call(el);
+            if (result?.catch) result.catch(enterPseudo);
+        } catch {
+            enterPseudo();
+        }
+    });
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") exitPseudo();
     });
 
     void check();
@@ -539,16 +576,38 @@ const event = name ? LIVE_EVENTS[name] : undefined;
     }
 
     /* Full screen is on the stage so the controls stay with the video. */
-    .live-stage:fullscreen {
+    .live-stage:fullscreen,
+    .live-stage.is-pseudo-fs {
         display: flex;
         flex-direction: column;
         justify-content: center;
         border-radius: 0;
     }
 
-    .live-stage:fullscreen .live-frame {
+    .live-stage:fullscreen .live-frame,
+    .live-stage.is-pseudo-fs .live-frame {
         aspect-ratio: auto;
         flex: 1;
+    }
+
+    /* iPhone fallback: fill the viewport without the Fullscreen API. */
+    .live-stage.is-pseudo-fs {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        margin: 0;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+            env(safe-area-inset-left);
+        box-sizing: border-box;
+        box-shadow: none;
+    }
+
+    :global(html.live-pseudo-fs),
+    :global(html.live-pseudo-fs body) {
+        overflow: hidden;
     }
 
     .live-cast-hint {
