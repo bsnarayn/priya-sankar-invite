@@ -99,11 +99,22 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         <button id="lightbox-close" class="lightbox-close" aria-label="Close"
             >&times;</button
         >
-        <button
-            id="lightbox-download"
-            class="lightbox-download"
-            aria-label="Download this photo">Download</button
-        >
+        <div class="lightbox-actions">
+            <button
+                id="lightbox-download"
+                class="lightbox-btn lightbox-download"
+                aria-label="Download this photo">Download</button
+            >
+            <button
+                id="lightbox-slideshow"
+                class="lightbox-btn"
+                aria-label="Play a slideshow">Slideshow</button
+            >
+            <!-- Google Cast button: shown only when the Cast SDK loads and a
+                 TV is on the same network (Chrome on Android and computers). -->
+            <google-cast-launcher id="lightbox-cast" class="lightbox-cast" hidden
+            ></google-cast-launcher>
+        </div>
         <button
             id="lightbox-prev"
             class="lightbox-nav lightbox-prev"
@@ -296,6 +307,21 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
     .lightbox.zoomed .lightbox-nav {
         display: none;
     }
+    .lightbox-cast {
+        width: 28px;
+        height: 28px;
+        cursor: pointer;
+        --disconnected-color: #fffbf6;
+        --connected-color: #e0b84c;
+    }
+    .lightbox-cast[hidden] {
+        display: none;
+    }
+    /* Slideshow: just the photo, the Stop button and the close button. */
+    .lightbox.playing .lightbox-nav,
+    .lightbox.playing .lightbox-download {
+        display: none;
+    }
 
     .lightbox-close {
         position: absolute;
@@ -310,11 +336,16 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         cursor: pointer;
         font-family: "Jost", sans-serif;
     }
-    .lightbox-download {
+    .lightbox-actions {
         position: absolute;
         top: 18px;
         left: 16px;
         z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .lightbox-btn {
         background: rgba(255, 251, 246, 0.12);
         border: 1px solid rgba(255, 251, 246, 0.35);
         border-radius: 999px;
@@ -325,10 +356,10 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         padding: 8px 16px;
         cursor: pointer;
     }
-    .lightbox-download:hover {
+    .lightbox-btn:hover {
         background: rgba(255, 251, 246, 0.22);
     }
-    .lightbox-download:disabled {
+    .lightbox-btn:disabled {
         opacity: 0.5;
         cursor: default;
     }
@@ -584,6 +615,8 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                     ? ""
                     : `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
             lightbox?.classList.toggle("zoomed", zoomScale > 1);
+            // Zooming in means the guest wants to look closely: stop advancing.
+            if (zoomScale > 1) stopSlideshow();
         }
 
         function resetZoom() {
@@ -634,6 +667,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             // further off-centre the deeper into the album you went.
             track.classList.toggle("snap", animate);
             track.style.transform = `translateX(${-currentIndex * 100}%)`;
+            castCurrent();
         }
 
         function openLightbox(index: number) {
@@ -645,6 +679,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
 
         function closeLightbox() {
             if (!lightbox) return;
+            stopSlideshow();
             resetZoom();
             lightbox.classList.remove("open");
             lightbox.setAttribute("aria-hidden", "true");
@@ -652,6 +687,125 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
 
         function navigate(direction: 1 | -1) {
             goToIndex(currentIndex + direction, true);
+            // A guest stepping by hand gets the full interval on this photo.
+            if (slideTimer) restartSlideTimer();
+        }
+
+        // ── Slideshow: full screen, next photo every few seconds. Shows well
+        // on a TV through screen mirroring, and drives a Cast session too. ──
+        const SLIDE_MS = 5000;
+        const slideshowBtn = document.getElementById(
+            "lightbox-slideshow",
+        ) as HTMLButtonElement | null;
+        let slideTimer = 0;
+        let wakeLock: { release(): Promise<void> } | null = null;
+
+        function restartSlideTimer() {
+            window.clearInterval(slideTimer);
+            slideTimer = window.setInterval(
+                () => goToIndex(currentIndex + 1, true),
+                SLIDE_MS,
+            );
+        }
+
+        async function startSlideshow() {
+            if (!lightbox || slideTimer) return;
+            resetZoom();
+            restartSlideTimer();
+            lightbox.classList.add("playing");
+            if (slideshowBtn) slideshowBtn.textContent = "Stop";
+            // Not every browser allows these (iPhone has no element full
+            // screen); the slideshow runs either way.
+            lightbox.requestFullscreen?.().catch(() => {});
+            try {
+                wakeLock = await (navigator as any).wakeLock?.request("screen");
+            } catch {
+                wakeLock = null;
+            }
+        }
+
+        function stopSlideshow() {
+            if (!slideTimer) return;
+            window.clearInterval(slideTimer);
+            slideTimer = 0;
+            lightbox?.classList.remove("playing");
+            if (slideshowBtn) slideshowBtn.textContent = "Slideshow";
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            wakeLock?.release().catch(() => {});
+            wakeLock = null;
+        }
+
+        slideshowBtn?.addEventListener("click", () =>
+            slideTimer ? stopSlideshow() : startSlideshow(),
+        );
+        // Leaving full screen (Esc, back gesture) ends the slideshow.
+        document.addEventListener("fullscreenchange", () => {
+            if (!document.fullscreenElement) stopSlideshow();
+        });
+
+        // ── Cast to a TV (Google Cast). The TV fetches each photo itself, so
+        // the page asks the Worker for a short-lived signed link per photo. ──
+        const castEl = document.getElementById("lightbox-cast");
+        const w = window as any;
+
+        function castSession() {
+            return w.cast?.framework?.CastContext.getInstance().getCurrentSession() ?? null;
+        }
+
+        async function castCurrent() {
+            const session = castSession();
+            if (!session || currentIndex < 0) return;
+            const index = currentIndex;
+            try {
+                const res = await fetch(`/api/album/cast-link/${assetIds[index]}`);
+                if (!res.ok) throw new Error(`Cast link failed: ${res.status}`);
+                const { url } = await res.json();
+                if (index !== currentIndex) return; // moved on meanwhile
+                const media = w.chrome.cast.media;
+                const info = new media.MediaInfo(url, "image/jpeg");
+                info.metadata = new media.PhotoMediaMetadata();
+                info.metadata.title = `Priya & Sankar · photo ${index + 1}`;
+                await session.loadMedia(new media.LoadRequest(info));
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
+        // Loads Google's Cast SDK only where casting can work and the Worker
+        // has casting set up. iPhone browsers have no Cast support.
+        async function setupCast() {
+            if (!castEl || !assetIds.length) return;
+            if (/iPad|iPhone|iPod/.test(navigator.userAgent)) return;
+            try {
+                const probe = await fetch(`/api/album/cast-link/${assetIds[0]}`);
+                if (!probe.ok) return;
+            } catch {
+                return;
+            }
+            w.__onGCastApiAvailable = (available: boolean) => {
+                if (!available) return;
+                const fw = w.cast.framework;
+                const ctx = fw.CastContext.getInstance();
+                ctx.setOptions({
+                    receiverApplicationId: w.chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+                    autoJoinPolicy: w.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
+                });
+                ctx.addEventListener(
+                    fw.CastContextEventType.SESSION_STATE_CHANGED,
+                    (e: { sessionState: string }) => {
+                        if (
+                            e.sessionState === fw.SessionState.SESSION_STARTED ||
+                            e.sessionState === fw.SessionState.SESSION_RESUMED
+                        )
+                            castCurrent();
+                    },
+                );
+                castEl.hidden = false;
+            };
+            const sdk = document.createElement("script");
+            sdk.src =
+                "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
+            document.head.appendChild(sdk);
         }
 
         // ── Download the current photo (the 1440 px preview the lightbox shows,
@@ -1052,6 +1206,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                 }
 
                 buildTrack();
+                setupCast();
             } catch (err) {
                 console.error("Failed to load album:", err);
                 if (status)

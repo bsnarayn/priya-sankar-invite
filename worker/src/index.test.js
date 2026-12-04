@@ -16,6 +16,7 @@ const ENV = {
   IMMICH_SLUG: "slug-1",
   IMMICH_PROXY_KEY: "key-1",
   WEDDING_API_PROXY_SECRET: "unused",
+  CAST_SIGNING_KEY: "cast-key-1",
 };
 const REFERER = "https://priya.sankars.in/album";
 const at = (iso) => Date.parse(iso);
@@ -510,4 +511,83 @@ test("live: only GET", async () => {
   for (const route of ["wedding", "current"]) {
     assert.equal((await liveCall(route, { method: "POST" })).status, 405, route);
   }
+});
+
+// ── Cast links ──
+const PHOTO = "0b6f3c1e-2a4d-4e8f-9c7b-1d2e3f4a5b6c";
+const imageResponse = () => new Response("jpeg-bytes", { status: 200, headers: { "Content-Type": "image/jpeg" } });
+
+async function castLink(init = {}) {
+  const res = await call(`/api/album/cast-link/${PHOTO}`, init);
+  return { res, body: res.status === 200 ? await res.json() : null };
+}
+
+test("cast-link returns a signed link on this origin", async () => {
+  const { res, body } = await castLink();
+  assert.equal(res.status, 200);
+  const u = new URL(body.url);
+  assert.equal(u.pathname, `/api/album/cast/${PHOTO}`);
+  assert.match(u.searchParams.get("sig"), /^[0-9a-f]{64}$/);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test("cast-link needs the album page as Referer", async () => {
+  const { res } = await castLink({ referer: "" });
+  assert.equal(res.status, 403);
+});
+
+test("cast-link refuses an id that is not a UUID", async () => {
+  const res = await call("/api/album/cast-link/..%2Fusers");
+  assert.equal(res.status, 400);
+});
+
+test("cast-link is off without a signing key", async () => {
+  const { CAST_SIGNING_KEY, ...env } = ENV;
+  const { res } = await castLink({ env });
+  assert.equal(res.status, 501);
+});
+
+test("a signed cast link serves the preview with no Referer", async () => {
+  const { body } = await castLink();
+  upstreamImpl = async () => imageResponse();
+  const u = new URL(body.url);
+  const res = await call(u.pathname + u.search, { referer: "" });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Content-Type"), "image/jpeg");
+  assert.equal(upstreamCalls.length, 1);
+  assert.match(upstreamCalls[0].url, /size=preview/);
+  assert.equal(upstreamCalls[0].init.headers["X-Album-Key"], "key-1");
+});
+
+test("a tampered or other-photo signature is refused", async () => {
+  const { body } = await castLink();
+  const u = new URL(body.url);
+  const other = "1b6f3c1e-2a4d-4e8f-9c7b-1d2e3f4a5b6c";
+  const bad = await call(`/api/album/cast/${other}${u.search}`, { referer: "" });
+  assert.equal(bad.status, 403);
+  const sig = u.searchParams.get("sig");
+  u.searchParams.set("sig", (sig[0] === "a" ? "b" : "a") + sig.slice(1));
+  const tampered = await call(u.pathname + u.search, { referer: "" });
+  assert.equal(tampered.status, 403);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test("an expired cast link is refused", async () => {
+  // Both times are after the album went permanent, so only the expiry can refuse it.
+  const issued = at(PERMANENT) + 60 * 60 * 1000;
+  const { body } = await castLink({ now: issued });
+  const u = new URL(body.url);
+  upstreamImpl = async () => imageResponse();
+  const fresh = await call(u.pathname + u.search, { referer: "", now: issued + 5 * 60 * 60 * 1000 });
+  assert.equal(fresh.status, 200);
+  const expired = await call(u.pathname + u.search, { referer: "", now: issued + 7 * 60 * 60 * 1000 });
+  assert.equal(expired.status, 403);
+});
+
+test("cast links stop working while the album is closed", async () => {
+  const { body } = await castLink();
+  const u = new URL(body.url);
+  const res = await call(u.pathname + u.search, { referer: "", now: BEFORE });
+  assert.equal(res.status, 403);
+  assert.equal(upstreamCalls.length, 0);
 });

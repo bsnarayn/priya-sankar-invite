@@ -214,6 +214,37 @@ async function liveStreamState(env, ctx, cfg) {
 // secret (just a domain), so it's a plain constant like N8N_BASE was.
 const WEDDING_API_BASE = "https://wedding-planner-api.sankaranarayan.in";
 
+// ── Cast links ──
+// A Chromecast fetches each photo itself, with no Referer, so it cannot use
+// the album routes. The album page asks for a short-lived signed link per photo
+// instead: HMAC-SHA256(CAST_SIGNING_KEY, "<assetId>:<expiry>"), hex.
+const CAST_LINK_TTL_SECONDS = 6 * 60 * 60;
+// Immich asset ids are UUIDs; anything else is never signed or served here.
+const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function castSignature(key, assetId, exp) {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${assetId}:${exp}`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** True when sig is a valid, unexpired signature for assetId. */
+async function isValidCastLink(key, assetId, exp, sig, nowMs) {
+  if (!key || !/^[0-9]+$/.test(exp ?? "") || !sig) return false;
+  if (Number(exp) * 1000 < nowMs) return false;
+  const expected = await castSignature(key, assetId, exp);
+  if (expected.length !== sig.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
+  return diff === 0;
+}
+
 const ALLOWED_ORIGINS = ["https://priya.sankars.in", "https://priya-sankar-invite.pages.dev"];
 
 // Guest photo uploads are capped here, before anything is streamed to Immich.
@@ -407,7 +438,10 @@ export default {
       // Requests must be same-origin loads of the invite site, not a
       // direct hit on this worker route from elsewhere.
       const referer = request.headers.get("Referer") ?? "";
-      if (!isAllowedReferer(referer, ALLOWED_ORIGINS)) {
+      // A cast photo is fetched by the TV, which sends no Referer; its signed
+      // link stands in for the Referer check (verified below).
+      const castMatch = url.pathname.match(/^\/api\/album\/cast\/([^/]+)$/);
+      if (!castMatch && !isAllowedReferer(referer, ALLOWED_ORIGINS)) {
         return new Response("Forbidden", { status: 403, headers: cors });
       }
 
@@ -537,6 +571,48 @@ export default {
         return new Response(await resp.text(), {
           status: resp.status,
           headers: { "Content-Type": "application/json", ...cors },
+        });
+      }
+
+      // A signed link to one photo for a Chromecast (see castSignature).
+      const castLinkMatch = url.pathname.match(/^\/api\/album\/cast-link\/([^/]+)$/);
+      if (castLinkMatch && request.method === "GET") {
+        if (!env.CAST_SIGNING_KEY) return json({ message: "Casting not configured" }, 501);
+        const assetId = castLinkMatch[1];
+        if (!ASSET_ID.test(assetId)) return json({ message: "Bad photo id" }, 400);
+        const exp = String(Math.floor(Date.now() / 1000) + CAST_LINK_TTL_SECONDS);
+        const sig = await castSignature(env.CAST_SIGNING_KEY, assetId, exp);
+        return json(
+          { url: `${url.origin}/api/album/cast/${assetId}?exp=${exp}&sig=${sig}` },
+          200,
+          { "Cache-Control": "no-store" },
+        );
+      }
+
+      if (castMatch && request.method === "GET") {
+        const assetId = castMatch[1];
+        const ok = ASSET_ID.test(assetId) && await isValidCastLink(
+          env.CAST_SIGNING_KEY,
+          assetId,
+          url.searchParams.get("exp"),
+          url.searchParams.get("sig"),
+          Date.now(),
+        );
+        if (!ok) return new Response("Forbidden", { status: 403, headers: cors });
+        const resp = await cachedImmichFetch(
+          `${immichBase}/api/assets/${encodeURIComponent(assetId)}/thumbnail` +
+            `?slug=${encodeURIComponent(slug)}&size=preview`,
+          604800,
+          "image",
+        );
+        if (!isCleanUpstream(resp.status, resp.headers.get("Content-Type"), "image")) return badGateway();
+        return new Response(resp.body, {
+          status: resp.status,
+          headers: {
+            "Content-Type": resp.headers.get("Content-Type") ?? "image/jpeg",
+            "Cache-Control": "private, max-age=3600",
+            "Access-Control-Allow-Origin": "*",
+          },
         });
       }
 
