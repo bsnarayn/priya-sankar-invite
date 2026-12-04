@@ -373,7 +373,6 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
      for "album:closed" if the window ends while the page is open. -->
 <script>
     import { gateCopy } from "../lib/album-gate-copy.js";
-    import { clampPan, zoomAt, MAX_SCALE } from "../lib/zoom.js";
 
     const gate = document.getElementById("gate")!;
     const albumContent = document.getElementById("album-content")!;
@@ -511,6 +510,8 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
 
 <!-- Step 2: album loading — runs once Step 1 reports the album is open -->
 <script>
+    import { clampPan, zoomAt, MAX_SCALE } from "../lib/zoom.js";
+
     function startAlbum() {
         // Album is live — load photos
         const grid = document.getElementById(
@@ -668,10 +669,13 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                 if (!res.ok) throw new Error(`Download failed: ${res.status}`);
                 const blob = await res.blob();
                 const file = new File([blob], name, { type: blob.type || "image/jpeg" });
-                // Phones: the share sheet offers "Save Image" to the photo
-                // library, which a plain download link can't.
-                const touch = window.matchMedia("(pointer: coarse)").matches;
-                if (touch && navigator.canShare?.({ files: [file] })) {
+                // iPhone/iPad only: Safari saves a downloaded file to Files, not
+                // Photos, so the share sheet ("Save Image") is the way to keep it.
+                // Android and computers get a normal download.
+                const ios =
+                    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+                if (ios && navigator.canShare?.({ files: [file] })) {
                     try {
                         await navigator.share({ files: [file] });
                         return;
