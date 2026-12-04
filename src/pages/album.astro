@@ -15,8 +15,9 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
 <Base title="Event Album — Sankar & Priya">
     <Header showImmediately={true} />
 
-    <!-- Gate — shown by default, hidden once JS confirms album is live -->
-    <section id="gate">
+    <!-- Gate (reminder form) — hidden until the Worker says the album is
+         closed, so it does not flash up while an open album is loading -->
+    <section id="gate" style="display:none;">
         <div class="gate-inner">
             <AlbumHeading />
 
@@ -423,8 +424,9 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             const status = await res.json();
             if (status.state === "open") {
                 openAlbum();
-            } else if (gateCopyEl) {
-                gateCopyEl.textContent = gateCopy(status);
+            } else {
+                if (gateCopyEl) gateCopyEl.textContent = gateCopy(status);
+                gate.style.display = "";
             }
         } catch {
             // Never show the album when we couldn't confirm it is open.
@@ -432,13 +434,13 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                 gateCopyEl.textContent =
                     "We couldn't check the album just now, please try again in a moment.";
             }
+            gate.style.display = "";
         }
     }
 
     document.addEventListener("album:closed", () => {
         window.__albumOpen = false;
         albumContent.style.display = "none";
-        gate.style.display = "";
         checkStatus();
     });
 
