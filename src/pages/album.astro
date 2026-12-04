@@ -100,6 +100,11 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             >&times;</button
         >
         <button
+            id="lightbox-download"
+            class="lightbox-download"
+            aria-label="Download this photo">Download</button
+        >
+        <button
             id="lightbox-prev"
             class="lightbox-nav lightbox-prev"
             aria-label="Previous photo">&#8249;</button
@@ -304,6 +309,28 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         line-height: 1;
         cursor: pointer;
         font-family: "Jost", sans-serif;
+    }
+    .lightbox-download {
+        position: absolute;
+        top: 18px;
+        left: 16px;
+        z-index: 2;
+        background: rgba(255, 251, 246, 0.12);
+        border: 1px solid rgba(255, 251, 246, 0.35);
+        border-radius: 999px;
+        color: #fffbf6;
+        font-family: "Jost", sans-serif;
+        font-size: 14px;
+        letter-spacing: 0.04em;
+        padding: 8px 16px;
+        cursor: pointer;
+    }
+    .lightbox-download:hover {
+        background: rgba(255, 251, 246, 0.22);
+    }
+    .lightbox-download:disabled {
+        opacity: 0.5;
+        cursor: default;
     }
     .lightbox-nav {
         position: absolute;
@@ -623,6 +650,54 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             goToIndex(currentIndex + direction, true);
         }
 
+        // ── Download the current photo (the 1440 px preview the lightbox shows,
+        // already cached at Cloudflare, so it adds no load on Immich) ──
+        const lightboxDownload = document.getElementById(
+            "lightbox-download",
+        ) as HTMLButtonElement | null;
+
+        async function downloadCurrent() {
+            if (!lightboxDownload || currentIndex < 0) return;
+            const index = currentIndex;
+            const name = `Priya-Sankar-${String(index + 1).padStart(3, "0")}.jpg`;
+            const label = lightboxDownload.textContent;
+            lightboxDownload.disabled = true;
+            lightboxDownload.textContent = "Preparing…";
+            try {
+                const res = await fetch(thumbUrl(assetIds[index], "preview"));
+                if (!res.ok) throw new Error(`Download failed: ${res.status}`);
+                const blob = await res.blob();
+                const file = new File([blob], name, { type: blob.type || "image/jpeg" });
+                // Phones: the share sheet offers "Save Image" to the photo
+                // library, which a plain download link can't.
+                const touch = window.matchMedia("(pointer: coarse)").matches;
+                if (touch && navigator.canShare?.({ files: [file] })) {
+                    try {
+                        await navigator.share({ files: [file] });
+                        return;
+                    } catch (err) {
+                        // Closing the share sheet is not an error.
+                        if ((err as DOMException)?.name === "AbortError") return;
+                    }
+                }
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = name;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+            } catch (err) {
+                console.error(err);
+                alert("Couldn't download this photo right now — please try again.");
+            } finally {
+                lightboxDownload.disabled = false;
+                lightboxDownload.textContent = label;
+            }
+        }
+
+        lightboxDownload?.addEventListener("click", downloadCurrent);
         lightboxClose?.addEventListener("click", closeLightbox);
         lightboxPrev?.addEventListener("click", () => navigate(-1));
         lightboxNext?.addEventListener("click", () => navigate(1));
