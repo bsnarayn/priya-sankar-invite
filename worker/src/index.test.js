@@ -173,6 +173,7 @@ test("info returns only the album fields the page needs, never the share key or 
       startDate: "2026-11-28T12:00:00.000Z",
       endDate: "2026-11-28T16:00:00.000Z",
       assetCount: 16,
+      order: "asc",
     },
   });
   assert.ok(!text.includes("secret-share-key"));
