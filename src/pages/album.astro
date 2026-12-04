@@ -725,13 +725,18 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                     return;
                 }
 
+                // Follow the album's own sort order from Immich, for the months
+                // and for the photos within each month. A Worker that doesn't
+                // send it yet gets newest first throughout (Immich's default).
+                const order = info?.album?.order === "asc" ? "asc" : "desc";
                 const buckets = monthBuckets(startDate, endDate);
+                if (order === "desc") buckets.reverse();
                 let total = 0;
 
                 for (const timeBucket of buckets) {
                     const url =
                         `/api/album/bucket?albumId=${encodeURIComponent(albumId)}` +
-                        `&order=desc&timeBucket=${encodeURIComponent(timeBucket)}`;
+                        `&order=${order}&timeBucket=${encodeURIComponent(timeBucket)}`;
                     const res = await fetch(url);
                     if (res.status === 403) {
                         document.dispatchEvent(new CustomEvent("album:closed"));

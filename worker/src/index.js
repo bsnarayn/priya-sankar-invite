@@ -514,7 +514,10 @@ export default {
         }
         if (!link?.album) return badGateway();
         const { id, startDate, endDate, assetCount } = link.album;
-        return json({ album: { id, startDate, endDate, assetCount } });
+        // The album's sort order as set in Immich ("asc" oldest first,
+        // "desc" newest first), so the page shows photos in the same order.
+        const order = link.album.order === "desc" ? "desc" : "asc";
+        return json({ album: { id, startDate, endDate, assetCount, order } });
       }
 
       if (url.pathname === "/api/album/bucket" && request.method === "GET") {
