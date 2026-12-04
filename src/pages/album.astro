@@ -628,9 +628,12 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             currentIndex = (index + assetIds.length) % assetIds.length;
             ensureLoaded(currentIndex);
 
-            const offsetPx = currentIndex * lightbox!.clientWidth;
+            // Percent of the track's own width (= one slide), not
+            // index * clientWidth: clientWidth is rounded to whole pixels, and
+            // on phones the real width is fractional, so the photo drifted
+            // further off-centre the deeper into the album you went.
             track.classList.toggle("snap", animate);
-            track.style.transform = `translateX(${-offsetPx}px)`;
+            track.style.transform = `translateX(${-currentIndex * 100}%)`;
         }
 
         function openLightbox(index: number) {
@@ -722,7 +725,6 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         let touchStartX = 0;
         let touchStartY = 0;
         let touchStartTime = 0;
-        let baseOffsetPx = 0;
         let currentDeltaX = 0;
         let isDragging = false;
         let isHorizontal: boolean | null = null;
@@ -793,7 +795,6 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                 touchStartX = e.touches[0].clientX;
                 touchStartY = e.touches[0].clientY;
                 touchStartTime = performance.now();
-                baseOffsetPx = currentIndex * lightbox.clientWidth;
                 currentDeltaX = 0;
                 isDragging = false;
                 isHorizontal = null;
@@ -838,7 +839,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
                 currentDeltaX = dx;
 
                 track.classList.remove("snap");
-                track.style.transform = `translateX(${-(baseOffsetPx - dx)}px)`;
+                track.style.transform = `translateX(calc(${-currentIndex * 100}% + ${dx}px))`;
             },
             { passive: true },
         );
