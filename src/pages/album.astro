@@ -279,6 +279,17 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         object-fit: contain;
         pointer-events: none;
         user-select: none;
+        transform-origin: center center;
+    }
+    /* Zoomed: the photo may spill over its padding, and the mouse pans it. */
+    .lightbox.zoomed .lightbox-slide {
+        cursor: grab;
+    }
+    .lightbox.zoomed .lightbox-slide:active {
+        cursor: grabbing;
+    }
+    .lightbox.zoomed .lightbox-nav {
+        display: none;
     }
 
     .lightbox-close {
@@ -335,6 +346,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
      for "album:closed" if the window ends while the page is open. -->
 <script>
     import { gateCopy } from "../lib/album-gate-copy.js";
+    import { clampPan, zoomAt, MAX_SCALE } from "../lib/zoom.js";
 
     const gate = document.getElementById("gate")!;
     const albumContent = document.getElementById("album-content")!;
@@ -523,9 +535,68 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             }
         }
 
+        // ── Zoom ──
+        // Only the current photo zooms. While zoomed, one finger (or the
+        // mouse) pans instead of swiping to the next photo.
+        let zoomScale = 1;
+        let panX = 0;
+        let panY = 0;
+        const DOUBLE_TAP_SCALE = 2.5;
+
+        function currentImg(): HTMLImageElement | undefined {
+            return slideEls[currentIndex];
+        }
+
+        function applyZoom(animate: boolean) {
+            const img = currentImg();
+            if (!img) return;
+            img.style.transition = animate ? "transform 0.2s ease-out" : "none";
+            img.style.transform =
+                zoomScale === 1
+                    ? ""
+                    : `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
+            lightbox?.classList.toggle("zoomed", zoomScale > 1);
+        }
+
+        function resetZoom() {
+            zoomScale = 1;
+            panX = 0;
+            panY = 0;
+            applyZoom(false);
+        }
+
+        // Zoom to `scale`, keeping the screen point (clientX, clientY) still.
+        function zoomTo(scale: number, clientX: number, clientY: number, animate: boolean) {
+            const img = currentImg();
+            if (!img) return;
+            const rect = img.getBoundingClientRect();
+            // Position relative to the image centre, which the transform keeps fixed.
+            const fx = clientX - (rect.left + rect.width / 2) + panX;
+            const fy = clientY - (rect.top + rect.height / 2) + panY;
+            const r = zoomAt(zoomScale, panX, panY, scale, fx, fy, img.offsetWidth, img.offsetHeight);
+            zoomScale = r.scale;
+            panX = r.x;
+            panY = r.y;
+            applyZoom(animate);
+        }
+
+        function toggleZoom(clientX: number, clientY: number) {
+            zoomTo(zoomScale > 1 ? 1 : DOUBLE_TAP_SCALE, clientX, clientY, true);
+        }
+
+        function panBy(x: number, y: number) {
+            const img = currentImg();
+            if (!img) return;
+            const p = clampPan(x, y, zoomScale, img.offsetWidth, img.offsetHeight);
+            panX = p.x;
+            panY = p.y;
+            applyZoom(false);
+        }
+
         // Position the track so slide `index` fills the viewport, optionally animated.
         function goToIndex(index: number, animate: boolean) {
             if (!track || !assetIds.length) return;
+            resetZoom();
             currentIndex = (index + assetIds.length) % assetIds.length;
             ensureLoaded(currentIndex);
 
@@ -543,6 +614,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
 
         function closeLightbox() {
             if (!lightbox) return;
+            resetZoom();
             lightbox.classList.remove("open");
             lightbox.setAttribute("aria-hidden", "true");
         }
@@ -579,10 +651,66 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         const SWIPE_DISTANCE_THRESHOLD = 0.18; // fraction of viewport width
         const SWIPE_VELOCITY_THRESHOLD = 0.5; // px/ms
 
+        // Pinch and pan state.
+        let isPinching = false;
+        let pinchStartDist = 0;
+        let pinchStartScale = 1;
+        let isPanning = false;
+        let panStartX = 0;
+        let panStartY = 0;
+        let lastTapTime = 0;
+        let lastTapX = 0;
+        let lastTapY = 0;
+
+        function touchDist(t: TouchList) {
+            return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+        }
+
+        let panTouchX = 0;
+        let panTouchY = 0;
+
+        function startPan(t: Touch) {
+            isPanning = true;
+            panStartX = t.clientX - panX;
+            panStartY = t.clientY - panY;
+            panTouchX = t.clientX;
+            panTouchY = t.clientY;
+        }
+
+        // Two taps close together in time and place toggle the zoom there.
+        function handleTap(x: number, y: number) {
+            const now = performance.now();
+            if (now - lastTapTime < 300 && Math.hypot(x - lastTapX, y - lastTapY) < 30) {
+                lastTapTime = 0;
+                toggleZoom(x, y);
+                return;
+            }
+            lastTapTime = now;
+            lastTapX = x;
+            lastTapY = y;
+        }
+
         lightbox?.addEventListener(
             "touchstart",
             (e: TouchEvent) => {
-                if (e.touches.length !== 1 || !track) return;
+                if (!track) return;
+                if (e.touches.length === 2) {
+                    // A second finger turns any swipe or pan into a pinch.
+                    // A half-done swipe snaps back first (zoom is 1 then).
+                    if (isDragging) goToIndex(currentIndex, true);
+                    isPinching = true;
+                    isPanning = false;
+                    isDragging = false;
+                    isHorizontal = null;
+                    pinchStartDist = touchDist(e.touches);
+                    pinchStartScale = zoomScale;
+                    return;
+                }
+                if (e.touches.length !== 1) return;
+                if (zoomScale > 1) {
+                    startPan(e.touches[0]);
+                    return;
+                }
                 touchStartX = e.touches[0].clientX;
                 touchStartY = e.touches[0].clientY;
                 touchStartTime = performance.now();
@@ -600,7 +728,24 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
         lightbox?.addEventListener(
             "touchmove",
             (e: TouchEvent) => {
-                if (e.touches.length !== 1 || !track) return;
+                if (!track) return;
+                if (isPinching && e.touches.length === 2) {
+                    const t = e.touches;
+                    const midX = (t[0].clientX + t[1].clientX) / 2;
+                    const midY = (t[0].clientY + t[1].clientY) / 2;
+                    zoomTo(
+                        (pinchStartScale * touchDist(t)) / Math.max(pinchStartDist, 1),
+                        midX,
+                        midY,
+                        false,
+                    );
+                    return;
+                }
+                if (isPanning && e.touches.length === 1) {
+                    panBy(e.touches[0].clientX - panStartX, e.touches[0].clientY - panStartY);
+                    return;
+                }
+                if (e.touches.length !== 1 || isPinching) return;
                 const dx = e.touches[0].clientX - touchStartX;
                 const dy = e.touches[0].clientY - touchStartY;
 
@@ -619,10 +764,29 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             { passive: true },
         );
 
-        lightbox?.addEventListener("touchend", () => {
+        lightbox?.addEventListener("touchend", (e: TouchEvent) => {
             if (!track || !lightbox) return;
+            if (isPinching) {
+                if (e.touches.length >= 2) return;
+                isPinching = false;
+                if (zoomScale < 1.05) resetZoom();
+                // One finger still down on a zoomed photo carries on panning.
+                else if (e.touches.length === 1) startPan(e.touches[0]);
+                lastTapTime = 0;
+                return;
+            }
+            if (isPanning) {
+                if (e.touches.length === 0) isPanning = false;
+                // A double tap while zoomed zooms back out.
+                const t = e.changedTouches[0];
+                const moved = t ? Math.hypot(t.clientX - panTouchX, t.clientY - panTouchY) : 99;
+                if (t && e.touches.length === 0 && moved < 10) handleTap(t.clientX, t.clientY);
+                return;
+            }
             if (!isDragging) {
                 isHorizontal = null;
+                const t = e.changedTouches[0];
+                if (t && e.touches.length === 0) handleTap(t.clientX, t.clientY);
                 return;
             }
 
@@ -651,6 +815,43 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             isDragging = false;
             isHorizontal = null;
             currentDeltaX = 0;
+        });
+
+        // ── Desktop zoom: double-click, mouse wheel, drag to pan ──
+        // (Touch taps are handled above; these are mouse-only.)
+        lightbox?.addEventListener("dblclick", (e: MouseEvent) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            toggleZoom(e.clientX, e.clientY);
+        });
+
+        lightbox?.addEventListener(
+            "wheel",
+            (e: WheelEvent) => {
+                if (!lightbox.classList.contains("open")) return;
+                e.preventDefault();
+                const factor = Math.exp(-e.deltaY * 0.002);
+                zoomTo(Math.min(MAX_SCALE, zoomScale * factor), e.clientX, e.clientY, false);
+                if (zoomScale < 1.05) resetZoom();
+            },
+            { passive: false },
+        );
+
+        let mousePanning = false;
+        let mouseStartX = 0;
+        let mouseStartY = 0;
+        lightbox?.addEventListener("mousedown", (e: MouseEvent) => {
+            if (zoomScale <= 1 || e.button !== 0) return;
+            if ((e.target as HTMLElement).closest("button")) return;
+            e.preventDefault();
+            mousePanning = true;
+            mouseStartX = e.clientX - panX;
+            mouseStartY = e.clientY - panY;
+        });
+        window.addEventListener("mousemove", (e: MouseEvent) => {
+            if (mousePanning) panBy(e.clientX - mouseStartX, e.clientY - mouseStartY);
+        });
+        window.addEventListener("mouseup", () => {
+            mousePanning = false;
         });
 
         // Re-clamp slide position on resize/orientation change
