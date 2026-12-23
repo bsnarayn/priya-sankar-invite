@@ -12,7 +12,6 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.11",
     "astro": "^7.5.3",
     "country-codes-list": "^3.2.0",
     "gsap": "^3.15.0",
