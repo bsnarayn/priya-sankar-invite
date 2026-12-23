@@ -9,6 +9,7 @@
   ],
   "compilerOptions": {
     "paths": {
+      "@home": ["./src/home/Thanks.astro"],
       "@lib/*": [
         "./src/lib/*"
       ]

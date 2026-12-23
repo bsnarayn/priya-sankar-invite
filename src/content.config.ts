@@ -82,6 +82,7 @@ const site = defineCollection({
     loader: file("./src/content/site/site.json"),
     schema: z.object({
         site_url: z.string(),
+        home_page: z.enum(["invite", "thanks"]),
         groom_name: z.string(),
         bride_name: z.string(),
         tagline: z.string(),
@@ -101,4 +102,4 @@ const site = defineCollection({
     }),
 });
 
-export const collections = { couple, story, footer, footnote, event, menu, site };
+export const collections = { couple, story, footer, footnote, event, menu, site };
