@@ -1109,7 +1109,7 @@ const notifyWebhookUrl = site.album_notify_webhook_url ?? "";
             while (cursor <= last) {
                 const y = cursor.getFullYear();
                 const m = String(cursor.getMonth() + 1).padStart(2, "0");
-                buckets.push(`${y}-${m}-01T00:00:00.0`);
+                buckets.push(`${y}-${m}-01`);
                 cursor.setMonth(cursor.getMonth() + 1);
             }
             return buckets;
